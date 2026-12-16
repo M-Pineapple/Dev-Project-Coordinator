@@ -514,7 +514,7 @@ Contributions are welcome. Report bugs, suggest features, open pull requests, or
 
 ## Licence
 
-Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). Releases before v2.0.0 were MIT.
+Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). Releases before v2.0.0 were MIT. Provided "as is", without warranty or support obligation. Report security issues privately via [SECURITY.md](SECURITY.md).
 
 ## Acknowledgments
 
