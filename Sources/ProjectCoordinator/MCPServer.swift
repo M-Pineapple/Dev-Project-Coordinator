@@ -202,7 +202,7 @@ public enum MCPBootstrap {
                     ],
                     required: ["projectName"]
                 ),
-                annotations: mutatingAnnotations("Update project status", destructive: false, idempotent: true)
+                annotations: mutatingAnnotations("Update project status", destructive: false, idempotent: false)
             ),
             Tool(
                 name: "get_project_timeline",
@@ -308,7 +308,7 @@ public enum MCPBootstrap {
                     ],
                     required: ["cwd"]
                 ),
-                annotations: mutatingAnnotations("Register from workspace", destructive: false, idempotent: true)
+                annotations: mutatingAnnotations("Register from workspace", destructive: false, idempotent: false)
             ),
             Tool(
                 name: "file_under_project",

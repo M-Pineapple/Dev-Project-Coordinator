@@ -21,7 +21,8 @@ xcuserdata/
 .build/
 .DS_Store
 
-# SwiftPM (Package.resolved is committed for reproducible builds)
+# SwiftPM
+Package.resolved
 
 # Development artifacts
 test-phase1.sh
