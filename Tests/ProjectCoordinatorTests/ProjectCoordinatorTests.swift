@@ -149,9 +149,9 @@ struct AnalyticsMigrationTests {
 
 @Suite("Version")
 struct VersionTests {
-    @Test("version string is 2.0.2")
+    @Test("version string is 2.1.0")
     func versionPin() {
-        #expect(CPCVersion.string == "2.0.2")
+        #expect(CPCVersion.string == "2.1.0")
         #expect(CPCVersion.serverName == "project-coordinator")
         #expect(CPCVersion.preferredServerName == "dev-project-coordinator")
         #expect(CPCVersion.displayName == "Dev Project Coordinator")

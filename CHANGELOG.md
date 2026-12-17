@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-17
+
+### Added
+- Explicit MCP `Tool.Annotations` (`title`, `readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint: false`) across all 21 registered tools so MCP clients can auto-approve the 9 read-only desk and analytics queries without prompting ([#34](https://github.com/M-Pineapple/Dev-Project-Coordinator/issues/34), [#36](https://github.com/M-Pineapple/Dev-Project-Coordinator/pull/36)).
+- `SECURITY.md` with private vulnerability reporting instructions and a standard warranty disclaimer in `README.md` ([#33](https://github.com/M-Pineapple/Dev-Project-Coordinator/pull/33)).
+
+### Changed
+- Raised the `modelcontextprotocol/swift-sdk` dependency floor in `Package.swift` from `0.11.0` to `.upToNextMinor(from: "0.12.1")`, keeping Swift 6.0 CI and Docker compatibility intact.
+
 ## [2.0.2] - 2026-11-10
 
 ### Fixed
