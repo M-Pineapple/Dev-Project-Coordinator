@@ -104,7 +104,31 @@ public enum MCPBootstrap {
         ])
     }
 
-    private static var tools: [Tool] {
+    private static func readOnlyAnnotations(_ title: String) -> Tool.Annotations {
+        .init(
+            title: title,
+            readOnlyHint: true,
+            destructiveHint: false,
+            idempotentHint: true,
+            openWorldHint: false
+        )
+    }
+
+    private static func mutatingAnnotations(
+        _ title: String,
+        destructive: Bool = false,
+        idempotent: Bool = false
+    ) -> Tool.Annotations {
+        .init(
+            title: title,
+            readOnlyHint: false,
+            destructiveHint: destructive,
+            idempotentHint: idempotent,
+            openWorldHint: false
+        )
+    }
+
+    internal static var tools: [Tool] {
         [
             Tool(
                 name: "get_desk_summary",
@@ -114,12 +138,14 @@ public enum MCPBootstrap {
                         "includeArchived": boolProp("When true, list archived done cards as well. Default false.")
                     ],
                     required: []
-                )
+                ),
+                annotations: readOnlyAnnotations("Get desk summary")
             ),
             Tool(
                 name: "list_projects",
                 description: "Full project roster. Prefer get_desk_summary first. Use this for a deep dive only.",
-                inputSchema: objectSchema(properties: [:], required: [])
+                inputSchema: objectSchema(properties: [:], required: []),
+                annotations: readOnlyAnnotations("List projects")
             ),
             Tool(
                 name: "get_project_status",
@@ -130,7 +156,8 @@ public enum MCPBootstrap {
                         "includeArchived": boolProp("When true, include archived done cards in the card list. Default false.")
                     ],
                     required: ["projectName"]
-                )
+                ),
+                annotations: readOnlyAnnotations("Get project status")
             ),
             Tool(
                 name: "search_desk",
@@ -138,7 +165,8 @@ public enum MCPBootstrap {
                 inputSchema: objectSchema(
                     properties: ["pattern": stringProp("Keyword to search for")],
                     required: ["pattern"]
-                )
+                ),
+                annotations: readOnlyAnnotations("Search desk")
             ),
             Tool(
                 name: "search_code_patterns",
@@ -146,7 +174,8 @@ public enum MCPBootstrap {
                 inputSchema: objectSchema(
                     properties: ["pattern": stringProp("Keyword to search for")],
                     required: ["pattern"]
-                )
+                ),
+                annotations: readOnlyAnnotations("Search code patterns")
             ),
             Tool(
                 name: "add_project",
@@ -159,7 +188,8 @@ public enum MCPBootstrap {
                         "kind": stringProp("coding, writing, campaign, research, legal, accounting, business, personal, or other")
                     ],
                     required: ["name"]
-                )
+                ),
+                annotations: mutatingAnnotations("Add project", destructive: false, idempotent: false)
             ),
             Tool(
                 name: "update_project_status",
@@ -171,7 +201,8 @@ public enum MCPBootstrap {
                         "notes": stringProp("Notes (replace, do not append)")
                     ],
                     required: ["projectName"]
-                )
+                ),
+                annotations: mutatingAnnotations("Update project status", destructive: false, idempotent: false)
             ),
             Tool(
                 name: "get_project_timeline",
@@ -179,7 +210,8 @@ public enum MCPBootstrap {
                 inputSchema: objectSchema(
                     properties: ["projectName": stringProp("Name of the project")],
                     required: ["projectName"]
-                )
+                ),
+                annotations: readOnlyAnnotations("Get project timeline")
             ),
             Tool(
                 name: "get_activity_heatmap",
@@ -187,22 +219,26 @@ public enum MCPBootstrap {
                 inputSchema: objectSchema(
                     properties: ["days": .object(["type": .string("integer"), "description": .string("Days to analyse (default 7)")])],
                     required: []
-                )
+                ),
+                annotations: readOnlyAnnotations("Get activity heat map")
             ),
             Tool(
                 name: "get_technology_trends",
                 description: "Framework usage, emerging tags, and adoption timeline for coding projects. Prefer get_desk_summary first.",
-                inputSchema: objectSchema(properties: [:], required: [])
+                inputSchema: objectSchema(properties: [:], required: []),
+                annotations: readOnlyAnnotations("Get technology trends")
             ),
             Tool(
                 name: "get_project_health",
                 description: "0-100 health scores with factors and recommendations. Prefer get_desk_summary and the Analytics tab.",
-                inputSchema: objectSchema(properties: [:], required: [])
+                inputSchema: objectSchema(properties: [:], required: []),
+                annotations: readOnlyAnnotations("Get project health")
             ),
             Tool(
                 name: "open_desk",
                 description: "Write KnowledgeBase/desk/index.html and return its path. Open the file from disk.",
-                inputSchema: objectSchema(properties: [:], required: [])
+                inputSchema: objectSchema(properties: [:], required: []),
+                annotations: mutatingAnnotations("Open desk", destructive: false, idempotent: true)
             ),
             Tool(
                 name: "add_card",
@@ -217,7 +253,8 @@ public enum MCPBootstrap {
                         "note": stringProp("Optional short evidence line, such as a commit or URL. Blank clears it.")
                     ],
                     required: ["project", "title"]
-                )
+                ),
+                annotations: mutatingAnnotations("Add card", destructive: false, idempotent: false)
             ),
             Tool(
                 name: "move_card",
@@ -229,7 +266,8 @@ public enum MCPBootstrap {
                         "note": stringProp("Optional short evidence line, such as a commit or URL. Omit to keep the current note. Blank clears it.")
                     ],
                     required: ["id", "column"]
-                )
+                ),
+                annotations: mutatingAnnotations("Move card", destructive: false, idempotent: true)
             ),
             Tool(
                 name: "update_card",
@@ -243,7 +281,8 @@ public enum MCPBootstrap {
                         "note": stringProp("Optional short evidence line, such as a commit or URL. Omit to keep the current note. Blank clears it.")
                     ],
                     required: ["id"]
-                )
+                ),
+                annotations: mutatingAnnotations("Update card", destructive: false, idempotent: true)
             ),
             Tool(
                 name: "rename_column",
@@ -254,7 +293,8 @@ public enum MCPBootstrap {
                         "to": stringProp("New column name")
                     ],
                     required: ["from", "to"]
-                )
+                ),
+                annotations: mutatingAnnotations("Rename column", destructive: false, idempotent: false)
             ),
             Tool(
                 name: "register_from_workspace",
@@ -267,7 +307,8 @@ public enum MCPBootstrap {
                         "openPR": stringProp("Optional open pull request to link as a card")
                     ],
                     required: ["cwd"]
-                )
+                ),
+                annotations: mutatingAnnotations("Register from workspace", destructive: false, idempotent: false)
             ),
             Tool(
                 name: "file_under_project",
@@ -279,7 +320,8 @@ public enum MCPBootstrap {
                         "description": stringProp("Optional description")
                     ],
                     required: ["name"]
-                )
+                ),
+                annotations: mutatingAnnotations("File under project", destructive: false, idempotent: true)
             ),
             Tool(
                 name: "rename_project",
@@ -290,7 +332,8 @@ public enum MCPBootstrap {
                         "to": stringProp("New name")
                     ],
                     required: ["from", "to"]
-                )
+                ),
+                annotations: mutatingAnnotations("Rename project", destructive: true, idempotent: false)
             ),
             Tool(
                 name: "merge_projects",
@@ -301,7 +344,8 @@ public enum MCPBootstrap {
                         "target": stringProp("Project to keep")
                     ],
                     required: ["source", "target"]
-                )
+                ),
+                annotations: mutatingAnnotations("Merge projects", destructive: true, idempotent: false)
             ),
             Tool(
                 name: "start_desk_server",
@@ -311,7 +355,8 @@ public enum MCPBootstrap {
                         "rotate": boolProp("Rotate the write token and mint a new sign-in code. Open the new sign-in URL once so the Dock app cookie updates.")
                     ],
                     required: []
-                )
+                ),
+                annotations: mutatingAnnotations("Start desk server", destructive: false, idempotent: false)
             ),
         ]
     }

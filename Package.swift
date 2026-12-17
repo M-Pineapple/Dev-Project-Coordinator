@@ -21,7 +21,7 @@ let package = Package(
         ),
     ],
     dependencies: [
-        .package(url: "https://github.com/modelcontextprotocol/swift-sdk.git", from: "0.11.0"),
+        .package(url: "https://github.com/modelcontextprotocol/swift-sdk.git", .upToNextMinor(from: "0.12.1")),
     ],
     targets: [
         .target(
@@ -52,7 +52,10 @@ let package = Package(
         ),
         .testTarget(
             name: "ProjectCoordinatorTests",
-            dependencies: ["ProjectCoordinator"],
+            dependencies: [
+                "ProjectCoordinator",
+                .product(name: "MCP", package: "swift-sdk"),
+            ],
             path: "Tests/ProjectCoordinatorTests"
         ),
     ]
