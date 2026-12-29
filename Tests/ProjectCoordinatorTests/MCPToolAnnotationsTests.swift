@@ -27,6 +27,7 @@ struct MCPToolAnnotationsTests {
         "move_card",
         "update_card",
         "file_under_project",
+        "sync_github_issues",
     ]
 
     static let expectedNonIdempotentAdditiveTools: Set<String> = [
@@ -43,6 +44,10 @@ struct MCPToolAnnotationsTests {
         "merge_projects",
     ]
 
+    static let expectedOpenWorldTools: Set<String> = [
+        "sync_github_issues",
+    ]
+
     @Test("every registered tool carries explicit non-empty annotations matching its semantics")
     func everyToolIsAnnotated() {
         let tools = MCPBootstrap.tools
@@ -50,8 +55,8 @@ struct MCPToolAnnotationsTests {
             .union(Self.expectedIdempotentMutatingTools)
             .union(Self.expectedNonIdempotentAdditiveTools)
             .union(Self.expectedDestructiveTools)
-        #expect(tools.count == 21)
-        #expect(allExpected.count == 21)
+        #expect(tools.count == 22)
+        #expect(allExpected.count == 22)
 
         var seen = Set<String>()
         for tool in tools {
@@ -64,7 +69,11 @@ struct MCPToolAnnotationsTests {
             #expect(ann.readOnlyHint != nil, "Missing readOnlyHint on \(tool.name)")
             #expect(ann.destructiveHint != nil, "Missing destructiveHint on \(tool.name)")
             #expect(ann.idempotentHint != nil, "Missing idempotentHint on \(tool.name)")
-            #expect(ann.openWorldHint == false, "Expected closed-world local tool for \(tool.name)")
+            let expectedOpenWorld = Self.expectedOpenWorldTools.contains(tool.name)
+            #expect(
+                ann.openWorldHint == expectedOpenWorld,
+                "Unexpected openWorldHint on \(tool.name) (expected \(expectedOpenWorld))"
+            )
 
             if Self.expectedReadOnlyTools.contains(tool.name) {
                 #expect(ann.readOnlyHint == true, "Expected readOnlyHint == true on \(tool.name)")
@@ -87,7 +96,7 @@ struct MCPToolAnnotationsTests {
         #expect(seen == allExpected)
     }
 
-    @Test("ListTools over MCP transport returns exact annotations for all 21 tools")
+    @Test("ListTools over MCP transport returns exact annotations for all 22 tools")
     func listToolsWireParity() async throws {
         let desk = try TempDesk.make()
         defer { desk.cleanup() }

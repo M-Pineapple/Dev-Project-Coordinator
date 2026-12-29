@@ -11,6 +11,9 @@ public enum CoordinatorError: LocalizedError, Sendable {
     case cardNotFound
     case invalidColumn
     case invalidCardID
+    case githubRemoteNotFound(String)
+    case githubAPIError(String)
+    case invalidGitHubScope(String)
 
     public var errorDescription: String? {
         switch self {
@@ -34,6 +37,12 @@ public enum CoordinatorError: LocalizedError, Sendable {
             return "Unknown column. Default columns are backlog, doing, review, done, parked."
         case .invalidCardID:
             return "Card id is invalid"
+        case .githubRemoteNotFound(let name):
+            return "No GitHub remote found for project '\(name)'. Register the repo with register_from_workspace or configure a github.com origin remote."
+        case .githubAPIError(let message):
+            return "GitHub sync failed: \(message)"
+        case .invalidGitHubScope(let value):
+            return "Invalid include filter '\(value)'. Use all, issues, or prs."
         }
     }
 }

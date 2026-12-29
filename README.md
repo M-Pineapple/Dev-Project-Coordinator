@@ -281,6 +281,7 @@ No emoji as data. No remote fonts or assets. Light and dark follow the system.
 | `rename_project` | `from`, `to` | Fix a wrong name |
 | `merge_projects` | `source`, `target` | Absorb a duplicate |
 | `start_desk_server` | optional `rotate` | Opt-in loopback Kanban. Returns a bookmark URL and a one-time sign-in URL (valid once, for 10 minutes). Call again to mint a new code without rotating |
+| `sync_github_issues` | `projectName`, optional `createCards`, `include`, `column`, `limit` | Opt-in read-only sync of open GitHub issues and PRs for a registered project. Summary by default, or create linked local cards. Never mutates GitHub |
 
 You talk in natural language. The host maps your words onto these tools.
 

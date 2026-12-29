@@ -61,6 +61,10 @@ public enum WorkspaceProbe {
         return nil
     }
 
+    internal static func originRemote(cwd: String) -> String? {
+        git(["remote", "get-url", "origin"], cwd: cwd)
+    }
+
     private static func git(_ arguments: [String], cwd: String) -> String? {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/git")

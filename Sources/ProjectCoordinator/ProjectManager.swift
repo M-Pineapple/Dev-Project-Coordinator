@@ -8,14 +8,17 @@ public actor ProjectManager {
     private var analytics: ProjectAnalytics?
     private let extraAllowedBases: [String]
     private let cardStore: CardStore
+    private let githubClient: any GitHubClient
     private var deskServer: DeskServer?
 
     public init(
         knowledgeBasePath: String = KnowledgeBasePaths.resolve(),
-        extraAllowedBases: [String] = []
+        extraAllowedBases: [String] = [],
+        githubClient: any GitHubClient = DefaultGitHubClient()
     ) {
         self.knowledgeBasePath = knowledgeBasePath
         self.extraAllowedBases = extraAllowedBases
+        self.githubClient = githubClient
         let configPath = "\(knowledgeBasePath)/security-config.json"
         self.securityConfig = SecurityConfig.load(from: configPath)
         self.cardStore = CardStore(knowledgeBasePath: knowledgeBasePath)
@@ -567,6 +570,100 @@ public actor ProjectManager {
 
     public func boardSnapshot() async throws -> Board {
         try await cardStore.snapshot()
+    }
+
+    public func syncGitHubIssues(
+        projectName: String,
+        createCards: Bool = false,
+        include: String? = nil,
+        column: String? = nil,
+        limit: Int? = nil
+    ) async throws -> String {
+        let lookupName: String
+        if securityConfig.enableValidation {
+            lookupName = try SecurityValidator.validateProjectName(projectName)
+        } else {
+            lookupName = projectName
+        }
+        guard let project = projects[lookupName] else {
+            throw CoordinatorError.projectNotFound
+        }
+
+        let scope = try GitHubSyncScope.parse(include)
+        let resolvedLimit = min(max(limit ?? 25, 1), 100)
+
+        var resolvedRepo = project.repoURL.flatMap(GitHubRepo.parse(remote:))
+        if resolvedRepo == nil, let rawPath = project.path {
+            let repoPath: String
+            if securityConfig.enableValidation {
+                let allowed = SecurityValidator.effectiveAllowedBasePaths(
+                    config: securityConfig,
+                    extra: extraAllowedBases
+                )
+                repoPath = try SecurityValidator.validateProjectPath(rawPath, allowedBasePaths: allowed)
+            } else {
+                repoPath = SecurityValidator.resolvedPath(rawPath)
+            }
+            try SecurityValidator.verifyPathExists(repoPath)
+            resolvedRepo = WorkspaceProbe.originRemote(cwd: repoPath).flatMap(GitHubRepo.parse(remote:))
+        }
+
+        guard let repo = resolvedRepo else {
+            throw CoordinatorError.githubRemoteNotFound(project.name)
+        }
+
+        let board = try await cardStore.snapshot()
+        if createCards, let column, !board.columns.contains(column) {
+            throw CoordinatorError.invalidColumn
+        }
+
+        let items = try await githubClient.fetchOpenItems(repo: repo, include: scope, limit: resolvedLimit)
+        var projectCards = board.cards.filter { $0.project == project.name }
+        var trackedURLs = Set<String>()
+        var createdByURL: [String: Card] = [:]
+
+        for item in items {
+            if GitHubSyncHelpers.isAlreadyTracked(item, in: projectCards) {
+                if createdByURL[item.htmlURL] == nil {
+                    trackedURLs.insert(item.htmlURL)
+                }
+                continue
+            }
+            guard createCards else { continue }
+            let col = GitHubSyncHelpers.targetColumn(
+                for: item,
+                requestedColumn: column,
+                boardColumns: board.columns
+            )
+            let title = GitHubSyncHelpers.cardTitle(for: item)
+            let linkedPR = item.isPullRequest ? item.htmlURL : nil
+            let note = item.isPullRequest ? (item.isDraft ? "Draft PR" : nil) : item.htmlURL
+            let card = try await cardStore.addCard(
+                project: project.name,
+                title: title,
+                column: col,
+                linkedPR: linkedPR,
+                note: note
+            )
+            projectCards.append(card)
+            createdByURL[item.htmlURL] = card
+            if let analytics {
+                await analytics.recordActivity(for: project.name, type: .taskAdded, description: title)
+            }
+        }
+
+        if !createdByURL.isEmpty {
+            try await regenerateDesk()
+        }
+
+        return GitHubSyncHelpers.renderReport(
+            projectName: project.name,
+            repo: repo,
+            items: items,
+            trackedURLs: trackedURLs,
+            createdByURL: createdByURL,
+            createCards: createCards
+        )
     }
 
     public func startDeskServer(rotate: Bool = false) async throws -> String {

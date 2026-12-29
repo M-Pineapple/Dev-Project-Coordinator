@@ -117,14 +117,15 @@ public enum MCPBootstrap {
     private static func mutatingAnnotations(
         _ title: String,
         destructive: Bool = false,
-        idempotent: Bool = false
+        idempotent: Bool = false,
+        openWorld: Bool = false
     ) -> Tool.Annotations {
         .init(
             title: title,
             readOnlyHint: false,
             destructiveHint: destructive,
             idempotentHint: idempotent,
-            openWorldHint: false
+            openWorldHint: openWorld
         )
     }
 
@@ -358,6 +359,24 @@ public enum MCPBootstrap {
                 ),
                 annotations: mutatingAnnotations("Start desk server", destructive: false, idempotent: false)
             ),
+            Tool(
+                name: "sync_github_issues",
+                description: "Opt-in read-only inspection of open GitHub issues and pull requests for a registered project's github.com remote (via GITHUB_TOKEN/GH_TOKEN or gh CLI). Never mutates GitHub. Returns a summary by default; pass createCards: true to create deduplicated local Kanban cards. Offline desks are unaffected unless invoked.",
+                inputSchema: objectSchema(
+                    properties: [
+                        "projectName": stringProp("Registered project name"),
+                        "createCards": boolProp("When true, create deduplicated local Kanban cards for untracked items. Default false."),
+                        "include": stringProp("Filter: all (default), issues, or prs"),
+                        "column": stringProp("Optional target column when createCards is true"),
+                        "limit": .object([
+                            "type": .string("integer"),
+                            "description": .string("Max issues and PRs each (default 25, max 100)")
+                        ])
+                    ],
+                    required: ["projectName"]
+                ),
+                annotations: mutatingAnnotations("Sync GitHub issues", destructive: false, idempotent: true, openWorld: true)
+            ),
         ]
     }
 
@@ -541,6 +560,18 @@ public enum MCPBootstrap {
         case "start_desk_server":
             let rotate = arguments["rotate"]?.boolValue ?? false
             return try await projectManager.startDeskServer(rotate: rotate)
+
+        case "sync_github_issues":
+            guard let projectName = arguments["projectName"]?.stringValue else {
+                throw CoordinatorError.invalidArguments
+            }
+            return try await projectManager.syncGitHubIssues(
+                projectName: projectName,
+                createCards: boolArg(arguments["createCards"]),
+                include: arguments["include"]?.stringValue,
+                column: arguments["column"]?.stringValue,
+                limit: arguments["limit"]?.intValue
+            )
 
         default:
             throw CoordinatorError.unknownTool
