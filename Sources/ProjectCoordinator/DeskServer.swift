@@ -34,6 +34,12 @@ public enum ContentLengthParse: Equatable, Sendable {
     case invalid
 }
 
+public enum TransferEncodingParse: Equatable, Sendable {
+    case none
+    case unsupported
+    case invalid
+}
+
 public struct HTTPRequest: Sendable {
     public var method: String
     public var path: String
@@ -140,6 +146,8 @@ enum PresentedToken: Equatable, Sendable {
 /// Loopback HTTP server for optional drag-and-drop. Bind is 127.0.0.1 only.
 public final class DeskServer: @unchecked Sendable {
     public static let maxBodyBytes = 65_536
+    public static let maxHeaderBytes = 8_192
+    public static let maxConcurrentConnections = 16
     public static let socketTimeoutSeconds: Int = 5
     public static let defaultPort: UInt16 = 47_821
     public static let signInCodeTTL: TimeInterval = 10 * 60
@@ -153,8 +161,10 @@ public final class DeskServer: @unchecked Sendable {
     private let htmlProvider: @Sendable () -> String
     private let onMove: @Sendable (String, String) throws -> Void
     private let onAdd: @Sendable (String, String) throws -> Void
+    private let connectionSlots: DispatchSemaphore
     private var listenFD: Int32 = -1
     private var running = false
+    private var activeClientFDs: Set<Int32> = []
     private let lock = NSLock()
     private var signInCode: SignInCode?
 
@@ -164,7 +174,8 @@ public final class DeskServer: @unchecked Sendable {
         port: UInt16 = 0,
         htmlProvider: @escaping @Sendable () -> String,
         onMove: @escaping @Sendable (String, String) throws -> Void,
-        onAdd: @escaping @Sendable (String, String) throws -> Void
+        onAdd: @escaping @Sendable (String, String) throws -> Void,
+        maxConcurrentConnections: Int = DeskServer.maxConcurrentConnections
     ) throws {
         try Self.validateBindHost(bindHost)
         self.bindHost = bindHost
@@ -172,6 +183,7 @@ public final class DeskServer: @unchecked Sendable {
         self.htmlProvider = htmlProvider
         self.onMove = onMove
         self.onAdd = onAdd
+        self.connectionSlots = DispatchSemaphore(value: max(1, maxConcurrentConnections))
         let kbURL = URL(fileURLWithPath: knowledgeBasePath, isDirectory: true)
         let desk = kbURL.appendingPathComponent("desk", isDirectory: true)
         try FileManager.default.createDirectory(at: kbURL, withIntermediateDirectories: true)
@@ -264,8 +276,10 @@ public final class DeskServer: @unchecked Sendable {
             throw DeskServerError.listenFailed("getsockname")
         }
         port = UInt16(bigEndian: actual.sin_port)
+        lock.lock()
         listenFD = fd
-        lock.lock(); running = true; lock.unlock()
+        running = true
+        lock.unlock()
 
         let server = self
         Thread.detachNewThread {
@@ -273,13 +287,26 @@ public final class DeskServer: @unchecked Sendable {
         }
     }
 
+    private func currentListenFD() -> Int32 {
+        lock.lock()
+        defer { lock.unlock() }
+        return listenFD
+    }
+
     public func stop() {
         lock.lock()
         running = false
         let fd = listenFD
         listenFD = -1
+        // Wake any worker blocked in read/write without closing their FD (workers own close).
+        for clientFD in activeClientFDs {
+            _ = shutdown(clientFD, dpcShutRDWR)
+        }
         lock.unlock()
-        if fd >= 0 { close(fd) }
+        if fd >= 0 {
+            _ = shutdown(fd, dpcShutRDWR)
+            close(fd)
+        }
     }
 
     public func handleForTests(_ request: HTTPRequest) -> HTTPResponse {
@@ -387,32 +414,81 @@ public final class DeskServer: @unchecked Sendable {
 
     private func acceptLoop() {
         while isRunning {
+            let serverFD = currentListenFD()
+            if serverFD < 0 { break }
             var addr = sockaddr_in()
             var len = socklen_t(MemoryLayout<sockaddr_in>.size)
             let client = withUnsafeMutablePointer(to: &addr) { pointer in
                 pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockaddrPointer in
-                    accept(self.listenFD, sockaddrPointer, &len)
+                    accept(serverFD, sockaddrPointer, &len)
                 }
             }
             if client < 0 {
                 if !isRunning { break }
                 continue
             }
-            Self.applySocketTimeouts(fd: client)
-            let response: HTTPResponse
-            switch readRequest(fd: client) {
-            case .invalidContentLength:
-                response = HTTPResponse.text(400, "Bad Request", "invalid content-length")
-            case .bytes(let data):
-                if let request = Self.parseRequest(data) {
-                    response = handle(request)
-                } else {
-                    response = HTTPResponse.text(400, "Bad Request", "bad request")
-                }
+            guard isRunning else {
+                close(client)
+                break
             }
-            writeResponse(fd: client, response: response)
-            close(client)
+            if connectionSlots.wait(timeout: .now() + .milliseconds(250)) == .timedOut {
+                Self.applySocketTimeouts(fd: client, milliseconds: 100)
+                writeResponse(fd: client, response: HTTPResponse.text(503, "Service Unavailable", "server busy"))
+                _ = shutdown(client, dpcShutWR)
+                Self.drainIncoming(fd: client, maxBytes: 8_192)
+                close(client)
+                continue
+            }
+            lock.lock()
+            guard running else {
+                lock.unlock()
+                close(client)
+                connectionSlots.signal()
+                break
+            }
+            activeClientFDs.insert(client)
+            lock.unlock()
+
+            let server = self
+            Thread.detachNewThread {
+                defer {
+                    server.finishClient(fd: client)
+                }
+                server.serveConnection(fd: client)
+            }
         }
+    }
+
+    private func finishClient(fd: Int32) {
+        lock.lock()
+        activeClientFDs.remove(fd)
+        lock.unlock()
+        close(fd)
+        connectionSlots.signal()
+    }
+
+    private func serveConnection(fd: Int32) {
+        Self.applySocketTimeouts(fd: fd)
+        let response: HTTPResponse
+        switch readRequest(fd: fd) {
+        case .empty:
+            return
+        case .invalidContentLength:
+            response = HTTPResponse.text(400, "Bad Request", "invalid content-length")
+        case .truncatedBody:
+            response = HTTPResponse.text(400, "Bad Request", "incomplete request body")
+        case .unsupportedTransferEncoding:
+            response = HTTPResponse.text(501, "Not Implemented", "transfer-encoding not supported")
+        case .invalidRequest:
+            response = HTTPResponse.text(400, "Bad Request", "bad request")
+        case .bytes(let data):
+            if let request = Self.parseRequest(data) {
+                response = handle(request)
+            } else {
+                response = HTTPResponse.text(400, "Bad Request", "bad request")
+            }
+        }
+        writeResponse(fd: fd, response: response)
     }
 
     private func handle(_ request: HTTPRequest) -> HTTPResponse {
@@ -474,7 +550,7 @@ public final class DeskServer: @unchecked Sendable {
             if let failure = authorizeWrite(request) {
                 return failure
             }
-            if request.path == "/api/cards/move" {
+            if path == "/api/cards/move" {
                 guard let json = Self.jsonObject(request.body),
                       let id = json["id"],
                       let column = json["column"] else {
@@ -489,7 +565,7 @@ public final class DeskServer: @unchecked Sendable {
                     return HTTPResponse.json(400, "Bad Request", "{\"error\":\(Self.jsonString(error.localizedDescription))}")
                 }
             }
-            if request.path == "/api/cards/add" {
+            if path == "/api/cards/add" {
                 guard let json = Self.jsonObject(request.body),
                       let project = json["project"],
                       let title = json["title"] else {
@@ -688,9 +764,13 @@ public final class DeskServer: @unchecked Sendable {
         }
     }
 
-    enum ReadOutcome {
+    enum ReadOutcome: Equatable, Sendable {
+        case empty
         case bytes(Data)
         case invalidContentLength
+        case truncatedBody
+        case unsupportedTransferEncoding
+        case invalidRequest
     }
 
     public static func parseContentLength(fromHeaderText headerText: String) -> ContentLengthParse {
@@ -713,53 +793,186 @@ public final class DeskServer: @unchecked Sendable {
         return .value(value)
     }
 
+    public static func parseTransferEncoding(fromHeaderText headerText: String) -> TransferEncodingParse {
+        let lines = headerText.split(separator: "\r\n", omittingEmptySubsequences: false)
+        var sawUnsupported = false
+        for line in lines {
+            guard let colon = line.firstIndex(of: ":") else { continue }
+            let name = line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
+            guard name == "transfer-encoding" else { continue }
+            let raw = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+            guard !raw.isEmpty else {
+                return .invalid
+            }
+            sawUnsupported = true
+        }
+        return sawUnsupported ? .unsupported : .none
+    }
+
     static func applySocketTimeouts(fd: Int32) {
-        var timeout = timeval(tv_sec: 5, tv_usec: 0)
+        applySocketTimeouts(fd: fd, milliseconds: socketTimeoutSeconds * 1000)
+    }
+
+    static func applySocketTimeouts(fd: Int32, milliseconds: Int) {
+        var timeout = timeval(tv_sec: milliseconds / 1000, tv_usec: suseconds_t((milliseconds % 1000) * 1000))
         _ = setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
         _ = setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        #if canImport(Darwin)
+        var noSigPipe: Int32 = 1
+        _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+        #endif
+    }
+
+    private static func drainIncoming(fd: Int32, maxBytes: Int) {
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        var remaining = maxBytes
+        while remaining > 0 {
+            let chunk = min(buffer.count, remaining)
+            let n = buffer.withUnsafeMutableBytes { pointer in
+                read(fd, pointer.baseAddress, chunk)
+            }
+            if n > 0 {
+                remaining -= n
+                continue
+            }
+            if n < 0 && errno == EINTR {
+                continue
+            }
+            break
+        }
+    }
+
+    static func readRequest(
+        readChunk: (UnsafeMutableRawPointer, Int) -> Int,
+        lastError: () -> Int32 = { errno }
+    ) -> ReadOutcome {
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        let maxTotal = Self.maxBodyBytes + Self.maxHeaderBytes
+        let separator = Data("\r\n\r\n".utf8)
+        var headerEnd: Int?
+        var expectedBodyLength: Int?
+
+        while data.count < maxTotal {
+            let maxRead = min(buffer.count, maxTotal - data.count)
+            let n = buffer.withUnsafeMutableBytes { pointer -> Int in
+                guard let base = pointer.baseAddress else { return 0 }
+                return readChunk(base, maxRead)
+            }
+            if n < 0 {
+                if lastError() == EINTR { continue }
+                break
+            }
+            if n == 0 { break }
+            data.append(contentsOf: buffer.prefix(n))
+
+            if headerEnd == nil {
+                if let range = data.range(of: separator) {
+                    if range.upperBound > Self.maxHeaderBytes {
+                        return .invalidRequest
+                    }
+                    guard let headerText = String(data: data.prefix(range.lowerBound), encoding: .utf8) else {
+                        return .invalidContentLength
+                    }
+                    let te = Self.parseTransferEncoding(fromHeaderText: headerText)
+                    let cl = Self.parseContentLength(fromHeaderText: headerText)
+                    switch te {
+                    case .invalid:
+                        return .invalidRequest
+                    case .unsupported:
+                        return cl == .none ? .unsupportedTransferEncoding : .invalidRequest
+                    case .none:
+                        break
+                    }
+                    switch cl {
+                    case .invalid:
+                        return .invalidContentLength
+                    case .none:
+                        return .bytes(Data(data.prefix(range.upperBound)))
+                    case .value(let length):
+                        headerEnd = range.upperBound
+                        expectedBodyLength = length
+                        if data.count - range.upperBound >= length {
+                            return .bytes(Data(data.prefix(range.upperBound + length)))
+                        }
+                    }
+                } else if data.count >= Self.maxHeaderBytes {
+                    return .invalidRequest
+                }
+            } else if let end = headerEnd, let length = expectedBodyLength, data.count - end >= length {
+                return .bytes(Data(data.prefix(end + length)))
+            }
+        }
+
+        if data.isEmpty {
+            return .empty
+        }
+        if let end = headerEnd, let length = expectedBodyLength {
+            if data.count - end >= length {
+                return .bytes(Data(data.prefix(end + length)))
+            }
+            return .truncatedBody
+        }
+        return .invalidRequest
     }
 
     private func readRequest(fd: Int32) -> ReadOutcome {
-        var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 4096)
-        let maxTotal = Self.maxBodyBytes + 8192
-        while data.count < maxTotal {
-            let n = buffer.withUnsafeMutableBytes { pointer in
-                read(fd, pointer.baseAddress, pointer.count)
-            }
-            if n <= 0 { break }
-            data.append(contentsOf: buffer.prefix(n))
-            if let range = data.range(of: Data("\r\n\r\n".utf8)) {
-                guard let headerText = String(data: data.prefix(range.lowerBound), encoding: .utf8) else {
-                    return .invalidContentLength
-                }
-                switch Self.parseContentLength(fromHeaderText: headerText) {
-                case .invalid:
-                    return .invalidContentLength
-                case .none:
-                    break
-                case .value(let length):
-                    let headerEnd = range.upperBound
-                    if data.count - headerEnd >= length { break }
+        Self.readRequest(readChunk: { ptr, count in
+            read(fd, ptr, count)
+        })
+    }
+
+    @discardableResult
+    static func writeAll(
+        _ data: Data,
+        writeChunk: (UnsafeRawPointer, Int) -> Int,
+        lastError: () -> Int32 = { errno }
+    ) -> Bool {
+        guard !data.isEmpty else { return true }
+        return data.withUnsafeBytes { rawBuffer in
+            guard let base = rawBuffer.baseAddress else { return true }
+            var totalWritten = 0
+            while totalWritten < rawBuffer.count {
+                let remaining = rawBuffer.count - totalWritten
+                let written = writeChunk(base.advanced(by: totalWritten), remaining)
+                if written > 0 {
+                    totalWritten += written
                     continue
                 }
-                break
+                if written < 0 && lastError() == EINTR {
+                    continue
+                }
+                return false
             }
+            return true
         }
-        return .bytes(data)
+    }
+
+    @discardableResult
+    static func writeAll(fd: Int32, data: Data) -> Bool {
+        writeAll(data, writeChunk: { ptr, count in
+            #if canImport(Glibc)
+            return send(fd, ptr, count, Int32(MSG_NOSIGNAL))
+            #else
+            return write(fd, ptr, count)
+            #endif
+        })
     }
 
     private func writeResponse(fd: Int32, response: HTTPResponse) {
         var header = "HTTP/1.1 \(response.status) \(response.reason)\r\n"
+        var hasConnection = false
         for (key, value) in response.headers {
+            if key.lowercased() == "connection" { hasConnection = true }
             header += "\(key): \(value)\r\n"
+        }
+        if !hasConnection {
+            header += "Connection: close\r\n"
         }
         header += "\r\n"
         var payload = Data(header.utf8)
         payload.append(response.body)
-        payload.withUnsafeBytes { pointer in
-            _ = write(fd, pointer.baseAddress, payload.count)
-        }
+        _ = Self.writeAll(fd: fd, data: payload)
     }
 
     static func parseRequest(_ data: Data) -> HTTPRequest? {
@@ -811,6 +1024,10 @@ public final class DeskServer: @unchecked Sendable {
 
 #if canImport(Glibc)
 private let dpcSockStream = Int32(SOCK_STREAM.rawValue)
+private let dpcShutRDWR = Int32(SHUT_RDWR)
+private let dpcShutWR = Int32(SHUT_WR)
 #else
 private let dpcSockStream = SOCK_STREAM
+private let dpcShutRDWR = SHUT_RDWR
+private let dpcShutWR = SHUT_WR
 #endif
