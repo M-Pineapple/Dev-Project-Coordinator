@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-29
+
+### Added
+- Opt-in read-only `sync_github_issues` MCP tool (`openWorldHint: true`, `idempotentHint: true`) that inspects open GitHub issues and pull requests for a registered project's `github.com` remote via the GitHub REST API (`GITHUB_TOKEN`/`GH_TOKEN`, with optional read-only `gh api --method GET` fallback) and falls back to the local git `origin` remote when `repoURL` is not recorded. Returns a Markdown preview by default or creates deduplicated local Kanban cards when `createCards: true`, without ever mutating GitHub ([#35](https://github.com/M-Pineapple/Dev-Project-Coordinator/issues/35), [#41](https://github.com/M-Pineapple/Dev-Project-Coordinator/pull/41)).
+
+### Fixed
+- `DeskServer.writeResponse` now loops `write`/`send` until the full HTTP response payload is sent, retrying `EINTR`, guarding against `SIGPIPE` (`SO_NOSIGPIPE` on Darwin, `MSG_NOSIGNAL` on Linux), and aborting cleanly on fatal write errors so large desk HTML pages are never truncated ([#38](https://github.com/M-Pineapple/Dev-Project-Coordinator/issues/38), [#40](https://github.com/M-Pineapple/Dev-Project-Coordinator/pull/40)).
+- `DeskServer` now handles accepted connections on bounded concurrent worker threads (`maxConcurrentConnections = 16`, returning `503 Service Unavailable` with lingering close when saturated) so an idle preconnect or keep-alive socket can no longer block other desk requests for 5 seconds ([#39](https://github.com/M-Pineapple/Dev-Project-Coordinator/issues/39), [#40](https://github.com/M-Pineapple/Dev-Project-Coordinator/pull/40)).
+- `DeskServer.readRequest` now retries `EINTR`, enforces an 8 KiB header cap, rejects truncated request bodies with `400`, rejects unsupported `Transfer-Encoding` (such as `chunked`) with `501` (or `400` when malformed or paired with `Content-Length`), and trims bodies to exact `Content-Length` ([#39](https://github.com/M-Pineapple/Dev-Project-Coordinator/issues/39), [#40](https://github.com/M-Pineapple/Dev-Project-Coordinator/pull/40)).
+- `DeskServer` POST API routes `/api/cards/move` and `/api/cards/add` now match parsed `path` rather than raw `request.path`, so query strings no longer trigger `404` ([#39](https://github.com/M-Pineapple/Dev-Project-Coordinator/issues/39), [#40](https://github.com/M-Pineapple/Dev-Project-Coordinator/pull/40)).
+
 ## [2.1.0] - 2026-12-17
 
 ### Added
