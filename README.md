@@ -29,6 +29,10 @@ Formerly Claude Project Coordinator.
 
 **Give your AI a project board it reads at the start of every chat, so work survives between sessions and between agents.**
 
+**New in v2.2.0.** The opt-in `sync_github_issues` tool reads the open GitHub issues and pull requests of a registered project. It returns a Markdown preview by default, or creates matching local Kanban cards when you ask for them, and it never changes anything on GitHub. The local desk server now sends large desk pages in full and handles several requests at the same time, so one idle connection no longer holds up the others.
+
+**Quick start.** On a Mac you can download the prebuilt universal binary (Apple silicon and Intel) from the [v2.2.0 release](https://github.com/M-Pineapple/Dev-Project-Coordinator/releases/tag/v2.2.0), or build from source. The [Quick start](#quick-start) below shows the build and the host config, which points your MCP host at `project-coordinator`.
+
 ## What this does
 
 Your AI agents keep a small Kanban of every project you run, coding or not: what is in progress, what is blocked, what is waiting for review, and the commit or link that proves something shipped. When a new chat starts, the agent asks the desk for a summary of under 800 tokens and gets back on track, instead of guessing or rereading your repo. You do not need a memory or RAG tool for this. It works on its own, provided the agent's rules tell it to read the desk at the start of each session. If you do use a memory tool, the two sit side by side: memory keeps the why, DPC keeps the what and where. Everything stays as JSON on your own disk, and you get a local Analytics and Kanban page where you can drag cards yourself.
